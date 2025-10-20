@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Teka-Teki Silang: Angka Kematian Ibu</title>
+  <script src="https://unpkg.com/react@17/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@17/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .grid {
+      display: grid;
+      gap: 0; /* Menghilangkan celah antar kotak */
+      border: 1px solid #ccc; /* Border luar grid */
+    }
+    .cell {
+      width: 36px; height: 36px;
+      border: 1px solid #ccc;
+      display: flex; align-items: center; justify-content: center;
+      position: relative;
+      transition: background-color 0.2s;
+      box-sizing: border-box; /* Memastikan ukuran termasuk border */
+    }
+    .cell.black { background-color: #000; }
+    .cell input {
+      width: 100%; height: 100%;
+      text-align: center;
+      font-size: 18px; font-weight: bold;
+      border: none; outline: none;
+      background: transparent;
+      text-transform: uppercase;
+    }
+    .number {
+      position: absolute; top: 2px; left: 2px;
+      font-size: 10px; color: #666;
+    }
+    .cell.focused { border-color: blue; box-shadow: 0 0 5px blue; }
+    .clue-list li.active { background-color: #e0f7fa; }
+    .timer { font-size: 20px; font-weight: bold; color: red; }
+  </style>
+</head>
+<body class="bg-blue-50 min-h-screen flex items-center justify-center p-4">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // =====================
+    // LEVEL DEFINITIONS
+    // =====================
+    const levels = {
+      easy: {
+        grid: [
+          ['','','','','','','','','','#'], // 10 columns
+          ['','','','','','','','','','',''],
+          ['','','','','','','','','','#']
+        ],
+        across: [
+          { num: 1, clue: 'Tempat layanan kesehatan ibu dan anak (UKBM)', answer: 'PUSKESMAS', start: [0,0], dir: 'h' },
+          { num: 2, clue: 'Proses melahirkan disebut juga?', answer: 'MELAHIRKAN', start: [1,0], dir: 'h' },
+          { num: 3, clue: 'Satuan pengukuran AKI per seribu', answer: 'KELAHIRAN', start: [2,0], dir: 'h' }
+        ]
+      },
+      medium: {
+        grid: [
+          ['','','','','','','','','','',''], // 11 columns
+          ['','','','','','','','','','','',''],
+          ['','','','','','','','','','#','#']
+        ],
+        across: [
+          { num: 1, clue: 'Penyebab kematian ibu yang berkaitan dengan kehilangan darah', answer: 'PERDARAHAN', start: [0,0], dir: 'h' },
+          { num: 2, clue: 'Komplikasi kehamilan dengan tekanan darah tinggi', answer: 'PREEKLAMPSI', start: [1,0], dir: 'h' },
+          { num: 3, clue: 'Layanan yang bertujuan menurunkan AKI', answer: 'KESEHATAN', start: [2,0], dir: 'h' }
+        ]
+      },
+      hard: {
+        grid: [
+          ['','','','','','','','','','','','','','','',''], // 15 columns
+          ['','','','','','','','#','#','#','#','#','#','#','#','#'],
+          ['','','','','','','','','','#','#','#','#','#','#']
+        ],
+        across: [
+          { num: 1, clue: 'Singkatan AKI dan artinya lengkap', answer: 'ANGKAKEMATIANIBU', start: [0,0], dir: 'h' },
+          { num: 2, clue: 'Salah satu penyebab utama kematian ibu akibat infeksi pasca bersalin', answer: 'SEPSIS', start: [1,0], dir: 'h' },
+          { num: 3, clue: 'Nama pendek dari program pemerintah untuk menurunkan AKI', answer: 'JAMPERSAL', start: [2,0], dir: 'h' }
+        ]
+      }
+    };
+
+    // =====================
+    // MAIN APP COMPONENT
+    // =====================
+    function App() {
+      const [level, setLevel] = useState('easy');
+      const [answers, setAnswers] = useState({});
+      const [checked, setChecked] = useState(false);
+      const [focused, setFocused] = useState(null);
+      const [timeLeft, setTimeLeft] = useState(300); // 5 minutes in seconds
+      const [gameOver, setGameOver] = useState(false);
+      const gridRefs = useRef([]);
+      const timerRef = useRef(null);
+
+      const data = levels[level];
+      const grid = data.grid.map(row =>
+        row.map(c => ({ num: '', isBlack: c === '#', val: '' }))
+      );
+
+      // Set numbers
+      data.across.forEach(w => {
+        const [r, c] = w.start;
+        grid[r][c].num = w.num;
+      });
+
+      // Timer effect
+      useEffect(() => {
+        if (timeLeft > 0 && !gameOver) {
+          timerRef.current = setTimeout(() => setTimeLeft(timeLeft - 1), 1000);
+        } else if (timeLeft === 0) {
+          setGameOver(true);
+          revealAnswers();
+        }
+        return () => clearTimeout(timerRef.current);
+      }, [timeLeft, gameOver]);
+
+      const revealAnswers = () => {
+        const newAnswers = {};
+        data.across.forEach(w => {
+          const { start, answer, dir } = w;
+          let [r, c] = start;
+          answer.toUpperCase().split('').forEach(ch => {
+            const key = `${r}-${c}`;
+            newAnswers[key] = ch;
+            if (dir === 'h') c++;
+            else r++;
+          });
+        });
+        setAnswers(newAnswers);
+      };
+
+      const formatTime = (seconds) => {
+        const mins = Math.floor(seconds / 60);
+        const secs = seconds % 60;
+        return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+      };
+
+      const getActiveClues = () => {
+        if (!focused) return { across: null };
+        const [r, c] = focused;
+        const across = data.across.find(w => {
+          if (w.dir !== 'h') return false;
+          const [sr, sc] = w.start;
+          return r === sr && c >= sc && c < sc + w.answer.length;
+        });
+        return { across };
+      };
+
+      const activeClues = getActiveClues();
+
+      const moveToNextCell = (r, c, dir) => {
+        let newR = r, newC = c;
+        if (dir === 'h') newC++;
+        else newR++;
+        if (newR < grid.length && newC < grid[0].length && !grid[newR][newC].isBlack) {
+          setFocused([newR, newC]);
+          gridRefs.current[newR][newC]?.focus();
+        }
+      };
+
+      const handleInput = (r, c, e) => {
+        if (gameOver) return;
+        const letter = e.target.value.toUpperCase().slice(-1);
+        setAnswers(prev => ({ ...prev, [`${r}-${c}`]: letter }));
+        setFocused([r, c]);
+        // Auto-move to next cell in active clue
+        const clues = getActiveClues();
+        if (clues.across) {
+          moveToNextCell(r, c, 'h');
+        }
+      };
+
+      const handleKeyDown = (r, c, e) => {
+        if (gameOver) return;
+        let newR = r, newC = c;
+        if (e.key === 'ArrowRight' && c < grid[0].length - 1 && !grid[r][c+1].isBlack) newC++;
+        else if (e.key === 'ArrowLeft' && c > 0 && !grid[r][c-1].isBlack) newC--;
+        else if (e.key === 'ArrowDown' && r < grid.length - 1 && !grid[r+1][c].isBlack) newR++;
+        else if (e.key === 'ArrowUp' && r > 0 && !grid[r-1][c].isBlack) newR--;
+        else if (e.key === 'Backspace' && answers[`${r}-${c}`]) {
+          setAnswers(prev => ({ ...prev, [`${r}-${c}`]: '' }));
+          return;
+        }
+        if (newR !== r || newC !== c) {
+          setFocused([newR, newC]);
+          gridRefs.current[newR][newC]?.focus();
+        }
+      };
+
+      const checkAnswers = () => {
+        if (gameOver) return;
+        const correct = {};
+        let total = 0, correctCount = 0;
+        data.across.forEach(w => {
+          const { start, answer, dir } = w;
+          let [r, c] = start;
+          answer.toUpperCase().split('').forEach(ch => {
+            const key = `${r}-${c}`;
+            total++;
+            if (answers[key] === ch) correctCount++;
+            if (dir === 'h') c++;
+            else r++;
+          });
+        });
+        const score = Math.round((correctCount / total) * 100);
+        if (score === 100) confetti();
+        alert(`Skor Anda: ${score}%`);
+        setChecked(true);
+      };
+
+      const resetGame = () => {
+        setAnswers({});
+        setChecked(false);
+        setFocused(null);
+        setTimeLeft(300);
+        setGameOver(false);
+      };
+
+      return (
+        <div className="bg-white p-6 rounded-lg shadow-lg max-w-6xl w-full">
+          <h1 className="text-2xl font-bold text-center mb-4">
+            🧩 Teka-Teki Silang: Angka Kematian Ibu
+          </h1>
+          <div className="text-center mb-4">
+            <div className="timer">Waktu Tersisa: {formatTime(timeLeft)}</div>
+            {gameOver && <div className="text-red-500 font-bold">Waktu Habis! Jawaban yang benar ditampilkan.</div>}
+          </div>
+
+          <div className="text-center mb-4">
+            <label className="mr-2">Level:</label>
+            <select value={level} onChange={e => {setLevel(e.target.value); resetGame();}} className="border p-2 rounded">
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </div>
+
+          <div className="flex flex-col md:flex-row gap-6">
+            <div className="grid" style={{ gridTemplateColumns: `repeat(${grid[0].length}, 36px)` }}>
+              {grid.map((row, r) => {
+                gridRefs.current[r] = [];
+                return row.map((cell, c) => {
+                  const key = `${r}-${c}`;
+                  const val = answers[key] || '';
+                  const isFocused = focused && focused[0] === r && focused[1] === c;
+                  return (
+                    <div key={key} className={`cell ${cell.isBlack ? 'black' : ''} ${isFocused ? 'focused' : ''}`}>
+                      {cell.num && <span className="number">{cell.num}</span>}
+                      {!cell.isBlack && (
+                        <input
+                          ref={el => gridRefs.current[r][c] = el}
+                          type="text"
+                          maxLength="1"
+                          value={val}
+                          onChange={e => handleInput(r, c, e)}
+                          onKeyDown={e => handleKeyDown(r, c, e)}
+                          onFocus={() => setFocused([r, c])}
+                          disabled={gameOver}
+                        />
+                      )}
+                    </div>
+                  );
+                });
+              })}
+            </div>
+
+            <div className="flex-1">
+              <h3 className="font-semibold mb-2">Across</h3>
+              <ul className="list-decimal list-inside text-sm mb-4">
+                {data.across.map(q => (
+                  <li key={q.num} className={activeClues.across && activeClues.across.num === q.num ? 'active' : ''}>{q.num}. {q.clue}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          <div className="flex justify-center gap-3 mt-6">
+            <button onClick={checkAnswers} className="bg-blue-600 text-white px-4 py-2 rounded" disabled={gameOver}>Check</button>
+            <button onClick={resetGame} className="bg-gray-500 text-white px-4 py-2 rounded">Reset</button>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.render(<App />, document.getElementById('root'));
+  </script>
+</body>
+</html>
